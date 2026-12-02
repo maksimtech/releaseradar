@@ -34,6 +34,7 @@ import httpx
 from releaseradar import db as _db
 from releaseradar.sync import sync_repo
 from tests.conftest import API, empty_page, recorded, replay
+from tests.test_sync import after_the_last_sync
 
 RENOVATE = "gh_renovate_releases_page1_of_many.json"
 NEXT_PAGE = f"{API}/repositories/76734068/releases"     # where the recorded Link points
@@ -92,7 +93,10 @@ def test_a_release_published_late_from_an_old_draft_is_still_found(db_path, gith
     track(db_path, "renovatebot", "renovate")
     sync_repo("renovatebot", "renovate", db_path=db_path)
 
-    late = {**body[2], "id": 1, "tag_name": "43.0.0-late", "name": "43.0.0-late", "draft": False}
+    # Published now: GitHub dates a release from when it was published, and lists
+    # it where the draft was created (#91).
+    late = {**body[2], "id": 1, "tag_name": "43.0.0-late", "name": "43.0.0-late", "draft": False,
+            "published_at": after_the_last_sync()}
     first.mock(return_value=page_one(body=body[:1] + [late] + body[1:]))
     events = sync_repo("renovatebot", "renovate", db_path=db_path)
 
@@ -101,7 +105,8 @@ def test_a_release_published_late_from_an_old_draft_is_still_found(db_path, gith
 
 def test_github_s_result_limit_ends_the_release_list_with_a_warning(db_path, github):
     """A later sync with no release stored yet walks on, and GitHub stops it
-    with the 422 recorded on renovatebot/renovate's 101st page."""
+    with the 422 recorded on renovatebot/renovate's 101st page. What it finds is
+    stored and not announced: every one was published before the seed (#91)."""
     first, following = renovate(github, empty_page())
     database = track(db_path, "renovatebot", "renovate")
     sync_repo("renovatebot", "renovate", db_path=db_path)
@@ -111,7 +116,7 @@ def test_github_s_result_limit_ends_the_release_list_with_a_warning(db_path, git
     warnings: list[str] = []
     events = sync_repo("renovatebot", "renovate", db_path=db_path, on_warning=warnings.append)
 
-    assert len(events) == 5
+    assert events == []
     assert any("10000" in w for w in warnings), warnings
     assert database.repo_summary("renovatebot", "renovate")["latest_release"] is not None
 

@@ -156,7 +156,10 @@ class TestLaterSyncs:
         track(db_path, "maksimtech", "cookieradar")
         sync_repo("maksimtech", "cookieradar", db_path=db_path)
 
-        route.mock(return_value=httpx.Response(200, json=releases))
+        # Published after the seed, as a new release is: the recorded date is
+        # before it, and a release published before the last sync is history (#91).
+        route.mock(return_value=httpx.Response(200, json=[
+            {**releases[0], "published_at": after_the_last_sync()}, *releases[1:]]))
         events = sync_repo("maksimtech", "cookieradar", db_path=db_path)
 
         assert events == [{"kind": "release_published", "tag": "v2026.44", "name": "CookieRadar 2026.44"}]

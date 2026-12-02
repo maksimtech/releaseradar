@@ -120,6 +120,13 @@ the year is the generation shared by the five Radar and the count is this one's 
 
 ### Fixed
 
+- **A release published before the last sync is recorded, not announced (#91).** Every tag the
+  database had not stored was a `release_published` event, whatever its date. The first sync
+  stores only the first page of releases, so when a release on that page was deleted, the next
+  older one moved up into it and was announced as if it had just come out. A seed that saw only
+  drafts announced the whole history at the next sync. Such a release is now stored without an
+  event, with the margin issues and pull requests already use (`_closed_before`, #56). A draft
+  published later is still news, because GitHub dates a release from when it was published.
 - **What GitHub sends is printed as text, not as rich markup (#55).** Issue and pull request titles,
   release names and tags are written by anyone. A title with `[/]` raised `MarkupError` after the sync
   had committed its events, `[docs] Fix typo` and `array[i]` lost their brackets, and

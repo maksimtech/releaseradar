@@ -40,6 +40,16 @@ def closed(items: list[dict], merged: bool = False) -> list[dict]:
     return changed
 
 
+def released_since(seeded_count: int = 17) -> list[dict]:
+    """The releases the first sync stored, and the rest published since it: a
+    release published before the last sync is recorded and not announced
+    (#91), so the ones the next sync announces have to be newer."""
+    when = later()
+    return RELEASES[:seeded_count] + [
+        {**release, "created_at": when, "published_at": when} for release in RELEASES[seeded_count:]
+    ]
+
+
 def seeded(path: Path, owner: str = OWNER, name: str = NAME) -> Path:
     """A database where `owner/name` has had its first sync."""
     _db.open_db(path).add_repo(owner, name)
@@ -77,7 +87,7 @@ def test_next_sync_records_every_transition(benchmark, tmp_path):
     template = seeded(tmp_path / "template.db")
 
     with respx.mock(assert_all_mocked=True) as mock:
-        route_scaled_repo(mock, OWNER, NAME, closed(ISSUES), closed(PULLS, merged=True), RELEASES)
+        route_scaled_repo(mock, OWNER, NAME, closed(ISSUES), closed(PULLS, merged=True), released_since())
 
         events = benchmark.pedantic(sync_repo, setup=fresh_copy(template, tmp_path), rounds=3)
 
@@ -92,7 +102,7 @@ def test_dashboard_state(benchmark, tmp_path):
     for owner, name in ((OWNER, NAME), ("maksimtech", "cookieradar"), ("python", "cpython")):
         seeded(path, owner, name)
         with respx.mock(assert_all_mocked=True) as mock:
-            route_scaled_repo(mock, owner, name, closed(ISSUES), closed(PULLS, merged=True), RELEASES)
+            route_scaled_repo(mock, owner, name, closed(ISSUES), closed(PULLS, merged=True), released_since())
             sync_repo(owner, name, db_path=path)
 
     result = benchmark(web.state, path, None)
