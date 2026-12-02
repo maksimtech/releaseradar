@@ -143,6 +143,13 @@ the year is the generation shared by the five Radar and the count is this one's 
 
 ### Security
 
+- **The next page is fetched from https://api.github.com only, as a redirect is (#89).** A redirect
+  off api.github.com was already refused before it was sent, because the client carries the token.
+  The `Link: rel="next"` header is the other way GitHub says where the next request goes, and it
+  was followed to any host, plain http included, with the token. Both now go through one check:
+  https, host `api.github.com`, default port. The port was not checked for redirects either. A
+  link that fails it ends the walk with an error naming the scheme and host, and nothing is sent.
+  A relative link is read against the page it came from.
 - **One private reporting channel on GitHub, the same in every Radar (#87, maksimtech/apkradar#153).** GitHub's private vulnerability reporting is open on this repository since 2026-11-28, next to
   <security@maksimtech.com> with its GPG key, and `SECURITY.md` links it
   (`https://github.com/maksimtech/releaseradar/security/advisories/new`).
