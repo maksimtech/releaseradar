@@ -52,8 +52,12 @@ def test_the_refusal_names_the_host_and_never_the_token(github):
     github.get("http://evil.example/steal").mock(return_value=httpx.Response(200, json=[]))
     with pytest.raises(gh.GitHubError) as caught:
         gh.fetch_releases("octo", "demo", token="ghp_must_stay_with_github")
-    assert "http://evil.example" in str(caught.value)
-    assert "ghp_" not in str(caught.value)
+    # The whole message, not a substring of it: the host it names is the one the
+    # link pointed at, and nothing in it is the token.
+    assert str(caught.value) == (
+        "GitHub linked the next page of octo/demo to http://evil.example: not followed, "
+        "the token goes to https://api.github.com only."
+    )
 
 
 def test_a_redirect_to_another_port_of_api_github_com_is_refused_too(github):
