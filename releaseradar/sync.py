@@ -112,6 +112,17 @@ def _closed_before(previous: str | None, closed_at: str | None, since: str | Non
     return previous is None and closed_at is not None and since is not None and closed_at < since
 
 
+def _published_before(published_at: str | None, since: str | None) -> bool:
+    """A release never stored, published before the last sync: recorded, not news.
+
+    The first sync stores the first page of releases only, and a release deleted
+    from that page lets an older one move up into it. A tag the database does not
+    know is not always new: "not there at the last sync" is read from its date,
+    with the same margin as `_closed_before`.
+    """
+    return published_at is not None and since is not None and published_at < since
+
+
 Warn = Callable[[str], None]
 Progress = Callable[[str], None]
 
@@ -269,7 +280,7 @@ def sync_repo(owner: str, name: str, token: str | None = None,
             if norm["draft"]:
                 continue
             is_new = database.upsert_release(repo_id, norm)
-            if seeding or not is_new:
+            if seeding or not is_new or _published_before(norm["published_at"], since):
                 continue
             database.add_event(
                 repo_id, "release_published",

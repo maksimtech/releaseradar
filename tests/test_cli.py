@@ -13,6 +13,7 @@ from releaseradar import db as _db
 from releaseradar.cli import app
 from tests.conftest import API, replay, route_repo
 from tests.test_github import RATE_LIMITED
+from tests.test_sync import after_the_last_sync
 
 # A wide terminal: rich truncates table cells to fit COLUMNS, and "codecov-m…" is not a name.
 runner = CliRunner(env={"COLUMNS": "200"})
@@ -417,7 +418,9 @@ class TestGitHubTextIsNotMarkup:
         issues = [{"number": number, "title": title, "state": "open", "created_at": when, "updated_at": when,
                    "closed_at": None, "html_url": f"https://github.com/maksimtech/codecov-mcp/issues/{number}"}
                   for number, title in enumerate(self.TITLES, 1)]
-        release = {"tag_name": "v1.0", "name": self.RELEASE_NAME, "published_at": when, "prerelease": False,
+        # After the seed: a release published before it is history, not news (#91).
+        release = {"tag_name": "v1.0", "name": self.RELEASE_NAME, "published_at": after_the_last_sync(),
+                   "prerelease": False,
                    "draft": False, "body": "", "html_url": "https://github.com/maksimtech/codecov-mcp/releases/v1.0"}
         routes["issues"].side_effect = [empty_page(), httpx.Response(200, json=issues)]
         routes["pulls"].side_effect = [empty_page(), empty_page()]
