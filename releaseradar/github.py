@@ -106,9 +106,12 @@ def _rate_limit_message(resp: httpx.Response) -> str:
     limit = resp.headers.get("x-ratelimit-limit", "?")
     reset = resp.headers.get("x-ratelimit-reset")
     when = ""
-    if reset and reset.isdigit():
-        at = datetime.fromtimestamp(int(reset), tz=UTC)
-        when = f", resets at {at:%H:%M} UTC"
+    # Seconds since the epoch, in ASCII digits: str.isdigit also says yes to "²",
+    # which int() refuses. A time the platform cannot hold is left out.
+    if reset and reset.isascii() and reset.isdigit():
+        with suppress(OverflowError, OSError, ValueError):
+            at = datetime.fromtimestamp(int(reset), tz=UTC)
+            when = f", resets at {at:%H:%M} UTC"
     hint = ("set GITHUB_TOKEN to raise it from 60 to 5000 requests per hour"
             if limit == "60" or "Authorization" not in resp.request.headers
             else "wait for the reset")
@@ -125,7 +128,10 @@ def _explain(resp: httpx.Response, subject: str) -> GitHubError:
         return GitHubError("GitHub rejected the token in GITHUB_TOKEN (401).", status)
     detail = ""
     with suppress(ValueError):
-        detail = resp.json().get("message", "")
+        body = resp.json()
+        # An object with a message is GitHub's error; a list or a string is not
+        if isinstance(body, dict) and isinstance(body.get("message"), str):
+            detail = body["message"]
     return GitHubError(f"GitHub answered {status} for {subject}" + (f": {detail}" if detail else "."), status)
 
 
@@ -206,7 +212,14 @@ def _paginate(client: httpx.Client, url: str, subject: str, params: dict | None 
     pages = 0
     resp = _get(client, url, subject, params={**(params or {}), "per_page": _PAGE})
     while True:
-        batch = resp.json()
+        try:
+            batch = resp.json()
+        except ValueError as exc:
+            # A 200 that is not JSON: a captive portal's page, a proxy's
+            kind = resp.headers.get("content-type", "no content type").split(";")[0].strip()
+            raise GitHubError(f"GitHub's answer for {subject} is not JSON ({kind}): something other than "
+                              "GitHub may be answering, such as a captive portal or a proxy.",
+                              resp.status_code) from exc
         if not isinstance(batch, list):
             # A list endpoint that answers with something else is not a page to
             # walk: the keys of a repository object walked as issues were a
@@ -326,7 +339,10 @@ def open_items(owner: str, repo: str, token: str | None = None) -> int | None:
             return None
     if resp.status_code != 200:
         return None
-    record = resp.json()
+    try:
+        record = resp.json()
+    except ValueError:
+        return None
     count = record.get("open_issues_count") if isinstance(record, dict) else None
     return int(count) if isinstance(count, int) else None
 

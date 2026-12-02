@@ -120,6 +120,18 @@ the year is the generation shared by the five Radar and the count is this one's 
 
 ### Fixed
 
+- **Every answer that is not GitHub's is a `GitHubError`, as the module promises (#93).**
+  - **A page that is not JSON.** A captive portal's or a proxy's `200 text/html` on a list endpoint
+    escaped as `JSONDecodeError`, and `releaseradar sync` ended in a traceback. It now says the
+    answer is not JSON, names its content type, and says that something other than GitHub may be
+    answering.
+  - **The repository record.** `open_items` gives None for a record that is not JSON, as it already
+    does for any record it cannot read.
+  - **Error bodies.** An error body that is JSON but not an object (a list, a string) no longer
+    raises `AttributeError`.
+  - **Rate-limit reset.** A reset that is not a time leaves the time out of the rate-limit sentence:
+    `²` passed `str.isdigit` and failed `int()`, and a value the platform cannot hold raised
+    `OverflowError`, or `OSError` on Windows.
 - **A release published before the last sync is recorded, not announced (#91).** Every tag the
   database had not stored was a `release_published` event, whatever its date. The first sync
   stores only the first page of releases, so when a release on that page was deleted, the next
