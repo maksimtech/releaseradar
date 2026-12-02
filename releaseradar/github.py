@@ -133,6 +133,11 @@ _REDIRECTS = (301, 302, 307, 308)
 _MAX_REDIRECTS = 5
 
 
+def _on_github(url: httpx.URL) -> bool:
+    """Whether `url` is https://api.github.com, the one origin the token is for."""
+    return url.scheme == "https" and url.host == "api.github.com" and url.port in (None, 443)
+
+
 def _follow(client: httpx.Client, url: str, subject: str, params: dict | None = None) -> httpx.Response:
     """GET, following GitHub's redirects within https://api.github.com and nowhere else.
 
@@ -147,7 +152,7 @@ def _follow(client: httpx.Client, url: str, subject: str, params: dict | None = 
         if hops == _MAX_REDIRECTS:
             raise GitHubError(f"GitHub answered {subject} with too many redirects.", resp.status_code)
         target = resp.url.join(resp.headers.get("location", ""))
-        if target.scheme != "https" or target.host != "api.github.com":
+        if not _on_github(target):
             raise GitHubError(
                 f"GitHub redirected {subject} to {target.scheme}://{target.host}: not followed, "
                 "the token goes to https://api.github.com only.", resp.status_code)
@@ -227,8 +232,16 @@ def _paginate(client: httpx.Client, url: str, subject: str, params: dict | None 
         next_page = resp.links.get("next", {}).get("url")
         if not next_page:
             break
+        # The link says where the next request goes, as a redirect does, and the
+        # client carries the token: the same origin rule as `_follow`, checked
+        # before anything is sent.
+        target = resp.url.join(next_page)
+        if not _on_github(target):
+            raise GitHubError(
+                f"GitHub linked the next page of {subject} to {target.scheme}://{target.host}: "
+                "not followed, the token goes to https://api.github.com only.", resp.status_code)
         try:
-            resp = _get(client, next_page, subject)
+            resp = _get(client, str(target), subject)
         except GitHubError as exc:
             if on_truncated is None or exc.status != 422 or "Only the first" not in str(exc):
                 raise
