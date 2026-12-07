@@ -16,12 +16,38 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = ROOT / "Dockerfile"
+PUBLISH = ROOT / ".github" / "workflows" / "docker.yml"
 
 
 def dockerfile() -> str:
     return DOCKERFILE.read_text(encoding="utf-8")
+
+
+def test_every_published_image_is_built_without_cache():
+    """The Dockerfile runs `apt-get upgrade`, and a cached copy of that layer keeps
+    Debian's patches out of the image. docker.yml skipped the cache for the weekly
+    rebuild of `latest` only; a tag and a dispatch read the layer cache of earlier
+    builds (`cache-from: type=gha`). mailradar's workflow had the same shape, and its
+    release image of 2026-12-07 shipped openssl 3.5.9-1~deb13u1 three days after
+    DSA-6682-1 had published 3.5.10-1~deb13u1 (maksimtech/mailradar#218).
+    """
+    doc = yaml.safe_load(PUBLISH.read_text(encoding="utf-8"))
+    steps = [step for job in doc["jobs"].values() for step in job.get("steps", [])]
+    pushes = [
+        step for step in steps
+        if str(step.get("uses", "")).startswith("docker/build-push-action@")
+        and step.get("with", {}).get("push") is True
+    ]
+    assert pushes, "no step pushes an image"
+    for step in pushes:
+        with_ = step["with"]
+        assert with_.get("no-cache") is True, step.get("name")
+        assert "cache-from" not in with_, step.get("name")
+        assert with_.get("pull") is True, step.get("name")
 
 
 def test_the_source_can_be_either_the_checkout_or_the_index():

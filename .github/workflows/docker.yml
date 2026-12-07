@@ -82,9 +82,12 @@ jobs:
           build-args: |
             RELEASERADAR_SOURCE=local
           pull: true
-          no-cache: ${{ github.event_name == 'schedule' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Every image this job publishes is built from scratch. A cached
+          # `apt-get upgrade` layer keeps Debian's patches out: it was skipped
+          # for the weekly rebuild only, and mailradar's release image of
+          # 2026-12-07, built the same way, shipped openssl 3.5.9 three days
+          # after DSA-6682-1 (maksimtech/mailradar#218).
+          no-cache: true
       - name: Docker Scout CVE scan
         uses: docker/scout-action@e7e2a72bf1485d10a58f30696b6c513b261ce4fa # v1.29.0
         with:
