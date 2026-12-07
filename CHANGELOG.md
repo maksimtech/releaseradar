@@ -7,6 +7,8 @@ the year is the generation shared by the five Radar and the count is this one's 
 
 ## [Unreleased]
 
+## [2026.9] - 2026-12-08
+
 ### Changed
 
 - **The Pythons releaseradar promises follow Python's own release cycle, read as data, as in apkradar
@@ -683,7 +685,8 @@ traffic before anything shipped; what follows is what that review changed.
   named three of the five Radar and a Claude configuration path that does not
   exist.
 
-[Unreleased]: https://github.com/maksimtech/releaseradar/compare/v2026.8...HEAD
+[Unreleased]: https://github.com/maksimtech/releaseradar/compare/v2026.9...HEAD
+[2026.9]: https://github.com/maksimtech/releaseradar/compare/v2026.8...v2026.9
 [2026.8]: https://github.com/maksimtech/releaseradar/compare/v2026.7...v2026.8
 [2026.7]: https://github.com/maksimtech/releaseradar/compare/v2026.6...v2026.7
 [2026.6]: https://github.com/maksimtech/releaseradar/compare/v2026.5...v2026.6
