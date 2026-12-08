@@ -7,6 +7,14 @@ the year is the generation shared by the five Radar and the count is this one's 
 
 ## [Unreleased]
 
+### Security
+
+- **The two glibc entries are deleted: the published image has Debian's fix.** CVE-2026-19499
+  (`strfmon()`) and CVE-2026-5435 (the resolver printing functions) were accepted on 2026-11-21
+  against glibc 2.41-12+deb13u4 in the image published for 2026.8, with review on 2026-12-08. The
+  image published for 2026.9, built from scratch, carries libc6 2.41-12+deb13u5 on amd64 and
+  arm64 (measured with `dpkg` in the pulled image), and Docker Scout reports neither.
+
 ## [2026.9] - 2026-12-08
 
 ### Changed
