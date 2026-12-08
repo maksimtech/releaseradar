@@ -28,39 +28,24 @@
 # adds nothing with apt. The same three the other five Radar carry, read again
 # that day with `patchradar debian` rather than copied:
 #
-#   zlib       open in bookworm, trixie, sid and forky alike, nothing scheduled,
-#              Debian bug 1146895. Waiting is not a plan; evidence goes there.
 #   attr, acl  already fixed in unstable and forky (1:2.6.0-1, 2.4.0-1), filed
 #              no-dsa for trixie *because the fix comes in a point release*.
 #              That waiting ends at a dated event: rebuild after it, which the
 #              weekly rebuild of `latest` does on its own.
 #
 # Snyk was retired on 2026-11-02 (tests/test_workflow_set.py, RETIRED), and its
-# three entries left with it. zlib's reason lives on in the Docker Scout entry
-# for the same CVE. attr (CVE-2026-54371, Debian bug 1141107, a symlink
+# three entries left with it. attr (CVE-2026-54371, Debian bug 1141107, a symlink
 # traversal in recursive getfattr/setfattr) and acl (CVE-2026-54369, Debian bug
 # 1141110, a local TOCTOU in recursive setfacl/chacl) are still in the image
 # until the trixie point release; neither tool runs here. If Trivy's image scan
 # reports either, its entry carries these facts under Trivy, with the same
 # review date they had: 2026-11-30.
+#
+# zlib has no entry since 2026-12-08, because it was fixed: CVE-2026-85091 stood
+# here as open in every suite until DSA-6613-1 (2026-11-07) fixed it in trixie at
+# 1:1.3.dfsg+really1.3.1-1+deb13u1, the version the image published for 2026.9
+# carries on amd64 and arm64. Docker Scout closed its alert on 2026-11-09.
 # ─────────────────────────────────────────────────────────────────────────────
-
-[[exception]]
-id = "CVE-2026-85091"
-source = "Docker Scout"
-where = "zlib 1:1.3.dfsg+really1.3.1-1, python slim-trixie base image"
-why = """
-An out-of-bounds write reached through gzprintf. `patchradar debian` on \
-2026-10-10: open in trixie at 1:1.3.dfsg+really1.3.1-1, no fixed version in any \
-suite, urgency not yet assigned, Debian bug 1146895. releaseradar reaches zlib \
-only through Python's own module, for the gzip-encoded responses httpx \
-decompresses from api.github.com — one well-known peer, not arbitrary input. \
-Nothing to ask for and nothing to wait for; what moves it is evidence on that \
-bug. Reported by Docker Scout since the first scan of \
-maksimtech/releaseradar:latest (2026.1) on 2026-10-10; until 2026-11-02 Snyk \
-reported it too, as SNYK-DEBIAN13-ZLIB-19520500.
-"""
-review_by = "2026-12-31"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # What Trivy's image scan reported on its first run here, 2026-11-02, the day
