@@ -518,10 +518,11 @@ def test_an_empty_repository_scan_is_not_presented_as_a_clean_one(evidence, doc)
 def test_the_source_sbom_names_the_package_and_the_extra_the_image_ships():
     """Without --pyproject, cyclonedx-py lists the environment and names no main
     component. And the image installs the [mcp] extra, so the environment the
-    source SBOM describes has to hold it too."""
+    source SBOM describes has to hold it too. The image takes the extra from
+    uv.lock, with `uv export --extra mcp`."""
     evidence = EVIDENCE.read_text(encoding="utf-8")
     assert "--pyproject pyproject.toml --mc-type application" in evidence
-    assert "[mcp]" in DOCKERFILE.read_text(encoding="utf-8")
+    assert re.search(r"uv export [^&\n]*--extra[ =]mcp\b", DOCKERFILE.read_text(encoding="utf-8"))
     assert 'install --quiet ".[mcp]"' in evidence
 
 

@@ -74,25 +74,28 @@ def test_a_pypi_build_has_to_say_which_version():
     )
 
 
-def test_wheels_are_asked_for_first_on_both_branches():
-    """Asked for, not required — and the difference is deliberate.
+def test_only_wheels_are_installed_on_both_branches():
+    """Required, no longer only asked for.
 
     The image is built for amd64 and arm64, so a dependency without an aarch64 wheel
-    would be compiled under QEMU: tens of minutes or an out-of-memory, in a release. So
-    both branches try `--only-binary :all:` first.
+    would be compiled under QEMU: tens of minutes or an out-of-memory, in a release.
 
-    Both also retry without it. That retry is older than the switch and was kept as it
-    was: why it is needed is not recorded anywhere, and removing it would make this build
-    stricter than it has ever been for a reason that cannot be checked without a Docker
-    daemon. This case holds the attempt, which is what is actually true here — it does
-    not claim a guarantee the Dockerfile does not give.
+    Both branches used to retry without `--only-binary :all:`, a retry older than the
+    flag and kept because why it was needed was not recorded and could not be checked
+    without a Docker daemon. Since the dependencies come from uv.lock, installed with
+    the flag, and releaseradar goes in after them with `--no-deps`, the retry could
+    only install the same pure-Python wheel again. It is gone: built without it on
+    2026-12-08 for amd64 and arm64.
     """
     text = dockerfile()
 
     for branch in ("local)", "pypi)"):
         start = text.index(branch)
         end = text.index(";;", start)
-        assert "--only-binary :all:" in text[start:end], branch
+        installs = re.findall(r"pip install [^;&|]*", text[start:end])
+        assert installs, branch
+        for install in installs:
+            assert "--only-binary :all:" in install, (branch, install)
 
     assert "pip wheel --no-deps" in text, (
         "the local branch has a source tree to build before it can install a wheel"
@@ -137,18 +140,95 @@ def test_nothing_is_installed_with_apt():
     assert _apt_get_installs() == [], _apt_get_installs()
 
 
-def test_the_image_installs_the_mcp_extra_on_both_branches():
+def test_the_image_installs_the_mcp_extra_from_the_lock():
     """`mcp` is optional on PyPI and mandatory in the image: `docker run -i … mcp`
     is a server the README promises, and tests/docker/inspect.sh checks the
-    result from inside. The text has to ask for the extra on both branches, or
-    the pypi build of an older version would silently come out without it."""
-    text = dockerfile()
-    for branch in ("local)", "pypi)"):
-        start = text.index(branch)
-        end = text.index(";;", start)
-        assert "[mcp]" in text[start:end], branch
+    result from inside.
+
+    Each branch used to ask pip for `releaseradar[mcp]`. Since the dependencies
+    come from uv.lock and releaseradar goes in with `--no-deps`, an extra on that
+    install brings nothing: the export has to ask for it, once, for both branches."""
+    export = re.search(r"uv export ([^&]*)", _install_run())
+    assert export, "nothing exports uv.lock"
+    assert re.search(r"--extra[ =]mcp\b", export.group(1)), export.group(1)
 
 
 def test_the_entrypoint_is_the_cli_so_mcp_is_one_word_away():
     text = dockerfile()
     assert 'ENTRYPOINT ["releaseradar"]' in text
+
+
+# --- The image installs uv.lock ----------------------------------------------
+# uv is in the build for one command, `uv export`, and comes from its own image,
+# pinned to a release and its digest; Renovate moves both, after the 14 days.
+UV_MOUNT = re.compile(
+    r"--mount=from=ghcr\.io/astral-sh/uv:(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64},source=/uv,target=(\S+)"
+)
+
+
+def _dockerfile_runs() -> list[str]:
+    """Every RUN of the Dockerfile as one string, continuation lines joined."""
+    joined: list[str] = []
+    current: list[str] | None = None
+    for raw in DOCKERFILE.read_text(encoding="utf-8").splitlines():
+        line = raw.rstrip()
+        if current is None:
+            if not line.startswith("RUN "):
+                continue
+            current = [line[len("RUN "):].rstrip("\\").strip()]
+        else:
+            current.append(line.rstrip("\\").strip())
+        if not line.endswith("\\"):
+            joined.append(" ".join(current))
+            current = None
+    return joined
+
+
+def _install_run() -> str:
+    """The RUN that installs releaseradar and what it depends on."""
+    (run,) = [run for run in _dockerfile_runs() if "pip install" in run and "/app/" in run]
+    return run
+
+
+def test_the_dependencies_are_the_lock_s_with_their_hashes():
+    """The image took whatever the ranges in pyproject.toml allowed on the day it was
+    built, not what uv.lock holds under the 14-day rule.
+    The image published for 2026.9, measured on 2026-12-08, had 21 of its 38
+    dependencies at another version than uv.lock, among them cryptography 51.0.1, a
+    major release the lock has not taken, for 50.0.2, and starlette 1.10.0 for 1.7.0.
+    Now the dependencies are uv.lock's, exported at build time with their hashes, and
+    pip refuses anything else; releaseradar itself goes in without its dependencies, and
+    `pip check` says the two agree. The same change as maksimtech/apkradar#178."""
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    copies = [line for line in text.splitlines() if line.startswith("COPY ") and "/app/" in line]
+    assert any("uv.lock" in line.split() for line in copies), copies
+
+    run = _install_run()
+    export = re.search(r"uv export ([^&]*)", run)
+    assert export, "nothing exports uv.lock"
+    for flag in ("--frozen", "--no-dev", "--no-emit-project"):
+        assert flag in export.group(1), flag
+    requirements = re.search(r"-o (\S+)", export.group(1))
+    assert requirements, "the export goes to no file"
+
+    installs = re.findall(r"pip install ([^;&|]*)", run)
+    from_lock = [i for i in installs if f"-r {requirements.group(1)}" in i]
+    assert len(from_lock) == 1, installs
+    assert "--require-hashes" in from_lock[0] and "--only-binary :all:" in from_lock[0]
+    assert run.index(from_lock[0]) > export.start(), "installed before it is exported"
+    for install in installs:
+        if install is not from_lock[0]:
+            assert "--no-deps" in install, f"pip resolves releaseradar's dependencies again: {install}"
+    assert re.search(r"\bpip check\b", run), "nothing checks that the lock satisfies releaseradar"
+
+
+def test_uv_comes_pinned_and_does_not_stay():
+    """A bind mount from uv's image, pinned to a release and its digest: the binary
+    runs during that one RUN and is not in any layer. A `COPY --from` or a
+    `pip install uv` would leave it in the image for the scanners and for nobody."""
+    run = _install_run()
+    assert UV_MOUNT.search(run), "uv is not mounted from a pinned image"
+    assert run.startswith("--mount="), "the mount belongs to the RUN that exports"
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert not re.search(r"COPY\s+--from=\S*uv", text)
+    assert not re.search(r"pip install[^\n]*\buv\b", text)
