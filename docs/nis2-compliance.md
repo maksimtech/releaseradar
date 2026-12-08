@@ -23,7 +23,10 @@ web locale (`releaseradar web`) e come server MCP (`releaseradar mcp`).
   nell'installazione base; il pacchetto `mcp` con l'extra `[mcp]`, che l'immagine
   Docker installa sempre. La risoluzione completa, dipendenze di sviluppo comprese, è
   in `uv.lock`. La CI (workflow Quality) fallisce se `uv.lock` non corrisponde più a
-  `pyproject.toml`.
+  `pyproject.toml`. L'immagine Docker installa le versioni di `uv.lock`, extra `[mcp]`
+  compreso, con i loro hash (`pip install --require-hashes`), senza risolvere di nuovo
+  gli intervalli di `pyproject.toml`, e la costruzione si ferma se il lock non soddisfa
+  ReleaseRadar (`pip check`); lo controlla `tests/test_docker_contract.py`.
 - Ogni release dalla 2026.5 in poi porta in allegato, su GitHub, due SBOM in formato
   CycloneDX 1.5: quella dell'immagine Docker, pacchetti di sistema inclusi, e quella
   dell'ambiente Python del pacchetto installato da sorgente con l'extra `[mcp]`, come
@@ -178,8 +181,9 @@ notifica ai clienti, procedura di rollback. In sintesi:
   tag, per incorporare le patch di sicurezza di Debian; al 2026-10-11 quella
   ricostruzione non è ancora mai stata eseguita;
 - dal 2026-11-24 gli aggiornamenti delle dipendenze li chiede Renovate
-  (`.github/renovate.json`), come in apkradar: ogni giovedì le dipendenze Python, `uv.lock` e
-  le GitHub Actions, prese almeno 14 giorni dopo l'uscita (la regola è anche in `uv`,
+  (`.github/renovate.json`), come in apkradar: ogni giovedì le dipendenze Python, `uv.lock`,
+  le GitHub Actions e l'immagine di uv con cui si costruisce l'immagine Docker, prese almeno
+  14 giorni dopo l'uscita (la regola è anche in `uv`,
   `[tool.uv] exclude-newer`); gli aggiornamenti per una vulnerabilità nota arrivano subito,
   senza attesa. I limiti inferiori in `pyproject.toml` si alzano a mano, quando il codice ne
   ha bisogno. Prima di quella data c'erano solo gli aggiornamenti di sicurezza di
