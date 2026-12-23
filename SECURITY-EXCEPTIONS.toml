@@ -20,6 +20,25 @@
 # includes the `mcp` SDK: pydantic, starlette, uvicorn, jsonschema. Each
 # position is to be read out of the Debian security tracker with `patchradar
 # debian <CVE>` before it is written down, not inferred from a scanner's line.
+#
+# How Debian's words are read here. `no-dsa` means "too minor for a security
+# advisory", not "never": the fix can still reach trixie with a point release, and
+# the tracker marks the ones scheduled for the next one (`next_point_update`).
+# Only `ignored` rules a fix out; `postponed` means later. So no entry rests on
+# Debian never fixing something — each rests on what was measured in the image.
+#
+# Reviewed on 2026-12-23, every entry that was due on 2026-12-31. The image measured
+# is one, maksimtech/releaseradar:latest as rebuilt from v2026.9 on 2026-12-21, on
+# amd64 and arm64:
+#   index  sha256:a75620d7df053275b0a2a6af752003f7d1ccfc3f350e8dcf4e92ee407d9e2184
+#   amd64  sha256:51453fae63736889ee7acf1c428416625fe53184852baf3fd505be7a6f9a27c1
+#   arm64  sha256:dee8d4fe9c86bd4b99ef3abbdcd3e4619d6ce260990ef40588bb7cf67964df4e
+# An entry measured on another image carries that image's digest. The Debian
+# security tracker was read the same day: none of these findings was fixed in trixie
+# or trixie-security. The code under releaseradar/ is the same on main as in v2026.9.
+# In that image the process runs as the unprivileged user `releaseradar` (uid 1000),
+# with Docker's default capability bounding set (no CAP_SYS_ADMIN) and seccomp
+# filter; no-new-privileges is not set, and no entry below relies on it.
 
 # ─────────────────────────────────────────────────────────────────────────────
 # The scanners spoke on 2026-10-10, two hours after the repository was created:
@@ -49,13 +68,35 @@
 
 # ─────────────────────────────────────────────────────────────────────────────
 # What Trivy's image scan reported on its first run here, 2026-11-02, the day
-# Snyk was retired (maksimtech/apkradar#54). The same Debian packages of the
-# python slim-trixie base image apkradar's first scan reported, none with a fix
-# in trixie and none in code releaseradar runs. The maintainer decided on 2026-11-02
-# that they wait for Debian's fixes, which the next release's rebuild picks up;
-# the Debian positions were read for apkradar that day and are the same
-# packages at the same versions here. The container runs as the unprivileged
-# user `releaseradar` (Dockerfile, USER) and its entrypoint is releaseradar itself.
+# Snyk was retired (maksimtech/apkradar#54), and since. The maintainer decided on
+# 2026-11-02 that these wait for Debian's fixes, which the next release's rebuild
+# picks up; since 2026-12-23 each one also says, with what was measured, why it
+# is not reached in the meantime. The container runs as the unprivileged user
+# `releaseradar` (Dockerfile, USER) and its entrypoint is releaseradar itself.
+#
+# util-linux, measured on 2026-12-23 in the image on amd64 and arm64:
+# /usr/bin/mount and /usr/bin/umount are setuid root (04755), so "not root" is
+# not by itself a reason — these flaws are about a local user going through the
+# setuid mount. What holds instead is /etc/fstab: it is Debian's placeholder,
+# one comment line ("# UNCONFIGURED FSTAB FOR BASE SYSTEM"), root-owned 0644, not
+# writable by `releaseradar`, and /etc is not writable either. A non-root user may
+# only mount what fstab authorises with `user`/`users`, with fstab's options, so
+# with no entry there is nothing to mount and no X-mount option to pass. Run in
+# the image as `releaseradar` on amd64: `mount --bind /tmp /mnt`,
+# `mount -o X-mount.owner=1000 /tmp /mnt` and
+# `mount -o X-mount.idmap=/proc/self/ns/user /tmp /mnt` give "must be superuser to
+# use mount", `mount -o X-mount.subdir=x /tmp /mnt` gives "operation permitted for
+# root only", `mount /mnt` gives "can't find in /etc/fstab". On arm64, which was
+# run under qemu emulation, the subdir and idmap cases stop with other messages;
+# /proc/self/mountinfo is the same before and after on both. Beyond that, Docker's
+# default bounding set has no CAP_SYS_ADMIN: even as root in the container,
+# `mount --bind /tmp /mnt` gives "permission denied".
+#
+# releaseradar runs no mount, nsenter, infocmp or perl. Its package has no
+# subprocess, os.system, exec or spawn; the one call that can start a program is
+# webbrowser.open in releaseradar/web.py, for `releaseradar web`, and in the image
+# Python finds no browser and starts nothing. The process of `releaseradar mcp` has
+# no child.
 # ─────────────────────────────────────────────────────────────────────────────
 
 [[exception]]
@@ -87,61 +128,79 @@ where = "util-linux 2.41.5-0+deb13u1 (bsdutils, libblkid1, liblastlog2-2, libmou
 why = """
 libmount does not check the mount helper's exit status before running \
 post-mount hooks (X-mount.idmap, X-mount.owner), so an unprivileged user may run \
-privileged operations on existing filesystems. Debian tracker: no-dsa for trixie, \
-"Minor issue"; fixed in forky and sid (2.42.3-1); bookworm not affected (as read \
-for apkradar on 2026-11-02).
+privileged operations on existing filesystems through the setuid mount.
 
-Needs a local user running `mount` inside the container. releaseradar never mounts \
-anything. Like every finding in this block, it waits for Debian: `apt-get upgrade` runs at \
-build time, so the release after Debian ships a fix carries it, and the review \
-date is when to look at whether it has.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 2.42.3-1, and marked \
+for the next trixie point update. Present: /usr/bin/mount is setuid root. Not \
+reached: an unprivileged user can pass X-mount.idmap or X-mount.owner only through \
+an fstab entry marked `user`, and fstab has no entry at all and cannot be written \
+by `releaseradar`; `mount` with either option as `releaseradar` gives "must be \
+superuser to use mount" (amd64; the measurements are at the head of this block).
 """
-review_by = "2026-12-31"
+review_by = "2027-02-28"
 
 [[exception]]
 id = "CVE-2026-78408"
 source = "Trivy"
 where = "util-linux 2.41.5-0+deb13u1 (bsdutils, libblkid1, liblastlog2-2, libmount1, libsmartcols1, libuuid1, login, mount, util-linux), python slim-trixie base image"
 why = """
-`nsenter --join-cgroup` opens cgroup.procs as root and keeps the descriptor \
-open across namespace, credential and execve() changes (Ubuntu's summary). Local.
+`nsenter --join-cgroup` opens the target's cgroup.procs as root and keeps that \
+descriptor across namespace, credential and execve() changes, so a program in \
+an attacker-controlled target inherits root's power to move processes between \
+cgroups — after a privileged operator has run nsenter against that target.
 
-releaseradar never runs nsenter. Like every finding in this block, it waits for Debian: `apt-get upgrade` runs at \
-build time, so the release after Debian ships a fix carries it, and the review \
-date is when to look at whether it has.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 2.42.4-1, and marked \
+for the next trixie point update. Present: /usr/bin/nsenter, which is not setuid \
+(0755, root). Not reached: it needs a privileged nsenter run; releaseradar never \
+runs it, and the only script or configuration file in the image that names \
+nsenter is its own bash completion; as `releaseradar`, `nsenter --join-cgroup -t 1 \
+true` fails with "failed to open cgroup.procs: Permission denied" (amd64 and \
+arm64). No account in the image has a usable password, so root in the container \
+comes from the host operator (`docker exec -u 0`), who is not the attacker here.
 """
-review_by = "2026-12-31"
+review_by = "2027-02-28"
 
 [[exception]]
 id = "CVE-2026-78409"
 source = "Trivy"
 where = "util-linux 2.41.5-0+deb13u1 (bsdutils, libblkid1, liblastlog2-2, libmount1, libsmartcols1, libuuid1, login, mount, util-linux), python slim-trixie base image"
 why = """
-The X-mount.subdir fast path on Linux 6.15+ passes the subdirectory to \
+The X-mount.subdir fast path on Linux 6.15 and later passes the subdirectory to \
 open_tree() with AT_SYMLINK_NOFOLLOW, which does not stop intermediate symlink \
-traversal (Ubuntu's summary). Local, high attack complexity.
+traversal, so a local user with an fstab-authorised X-mount.subdir entry can \
+attach a host path at the mount point.
 
-releaseradar never mounts anything. Like every finding in this block, it waits for Debian: `apt-get upgrade` runs at \
-build time, so the release after Debian ships a fix carries it, and the review \
-date is when to look at whether it has.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 2.42.3-1, and marked \
+for the next trixie point update. Present: /usr/bin/mount is setuid root. Not \
+reached: the flaw needs an fstab entry with X-mount.subdir, and fstab has no entry \
+at all and cannot be written by `releaseradar`; `mount -o X-mount.subdir=x /tmp \
+/mnt` as `releaseradar` gives "operation permitted for root only" (amd64; on \
+arm64, under emulation, nothing is mounted either — see the head of this block).
 """
-review_by = "2026-12-31"
+review_by = "2027-02-28"
 
 [[exception]]
 id = "CVE-2026-78410"
 source = "Trivy"
 where = "util-linux 2.41.5-0+deb13u1 (bsdutils, libblkid1, liblastlog2-2, libmount1, libsmartcols1, libuuid1, login, mount, util-linux), python slim-trixie base image"
 why = """
-Restricted bind mounts read the source path from fstab without pinning it before \
-the privileged mount, so a local user who can replace the source or a writable \
-ancestor may exploit it (Ubuntu's summary). Local.
+Restricted bind mounts take the source path from fstab and do not pin it before \
+the privileged mount, so a local user who can replace that source, or a writable \
+ancestor of it, redirects the setuid mount to bind another directory (and, with \
+X-mount.owner/group/mode on the entry, root changes that inode's owner or mode).
 
-releaseradar never mounts anything and the image has no fstab entries of its own. \
-Like every finding in this block, it waits for Debian: `apt-get upgrade` runs at \
-build time, so the release after Debian ships a fix carries it, and the review \
-date is when to look at whether it has.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 2.42.3-1, and marked \
+for the next trixie point update. Present: /usr/bin/mount is setuid root. Not \
+reached: the flaw starts from a restricted bind entry in /etc/fstab, and fstab has \
+no entry at all — only Debian's placeholder comment, root-owned 0644, not writable \
+by `releaseradar`; `mount /mnt` as `releaseradar` gives "can't find in /etc/fstab" \
+(amd64 and arm64).
 """
-review_by = "2026-12-31"
+review_by = "2027-02-28"
 
 [[exception]]
 id = "CVE-2025-69720"
@@ -152,12 +211,15 @@ A stack buffer overflow in `analyze_string` of the `infocmp` program (NVD), \
 fixed upstream in 6.5-20251213; trixie carries 6.5+20250216. Local, and it needs \
 someone to run infocmp on a crafted terminal description.
 
-releaseradar never runs infocmp; the libraries are in the image because Debian's own \
-tools link them. Like every finding in this block, it waits for Debian: `apt-get upgrade` runs at \
-build time, so the release after Debian ships a fix carries it, and the review \
-date is when to look at whether it has.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 6.6+20251231-1. \
+Present: /usr/bin/infocmp, from ncurses-bin. Not reached: it is not setuid (0755, \
+root), so whoever runs it on a crafted file attacks only their own process; \
+releaseradar never runs it, and no script or configuration file in the image \
+names infocmp; the process of `releaseradar mcp` maps neither libncurses nor \
+libtinfo (amd64 and arm64).
 """
-review_by = "2026-12-31"
+review_by = "2027-03-31"
 
 [[exception]]
 id = "CVE-2026-16742"
@@ -165,30 +227,34 @@ source = "Trivy"
 where = "systemd 257.13-1~deb13u1 (libsystemd0, libudev1), python slim-trixie base image"
 why = """
 A local privilege escalation in systemd-homed: a logged-in, homed-managed user \
-can be added to arbitrary system groups. Debian tracker: no-dsa for trixie, \
-"Minor issue"; fixed in forky (262-1) and sid.
+can be added to arbitrary system groups.
 
-The image holds two systemd libraries and not systemd-homed, and no init system \
-runs in the container: the flaw's component is not there. Like every finding in this block, it waits for Debian: `apt-get upgrade` runs at \
-build time, so the release after Debian ships a fix carries it, and the review \
-date is when to look at whether it has.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 261.2-1. The component \
+is not in the image: only libsystemd0 and libudev1 are installed, there is no \
+systemd-homed or homectl in the file system (amd64 and arm64), and no init system \
+either. Accepted on that ground.
 """
-review_by = "2026-12-31"
+review_by = "2027-06-30"
 
 [[exception]]
 id = "CVE-2026-9538"
 source = "Trivy"
 where = "perl 5.40.1-6+deb13u1 (perl-base), python slim-trixie base image"
 why = """
-A crafted file can crash perl — a denial of service (Ubuntu USN-8684-1, which \
-fixes it; BellSoft fixes it in 5.40.4). Trixie has no fix per Trivy.
+Archive::Tar before 3.10 allocates whatever size a tar header declares, so a \
+crafted header exhausts memory — a denial of service. The reason written here \
+until 2026-12-23 said "a crafted file can crash perl" and did not name the module.
 
-perl-base is Essential in Debian — dpkg depends on it — and cannot be removed; \
-releaseradar is Python and never runs perl. Like every finding in this block, it waits for Debian: `apt-get upgrade` runs at \
-build time, so the release after Debian ships a fix carries it, and the review \
-date is when to look at whether it has.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+postponed for trixie ("Minor issue; wait for regressions upstream sorted out"), \
+fixed in sid and forky at 5.42.3-1 (Debian bug 1138861): a fix is intended. The \
+module is not in the image: Archive/Tar.pm ships in `perl-modules-5.40`, which is \
+not installed, and no Archive/Tar.pm exists in the file system (amd64 and arm64). \
+perl-base, Essential, cannot be removed, and releaseradar runs no Perl. Accepted \
+on that ground.
 """
-review_by = "2026-12-31"
+review_by = "2027-06-30"
 
 [[exception]]
 id = "CVE-2026-148636"
@@ -197,21 +263,18 @@ where = "perl-base 5.40.1-6+deb13u1, python slim-trixie base image"
 why = """
 CPAN::Meta::YAML before 0.021 takes quadratic time to load a value with a long \
 run of whitespace (availability only). Docker Scout reported it on 2026-12-10 \
-(alert #90) against the *source* package `perl` 5.40.1-6+deb13u1. Debian lists \
-trixie as vulnerable and marks it no-dsa, "Minor issue" (security tracker, read \
-on 2026-12-11): no trixie update is planned.
+(alert #90) against the *source* package `perl` 5.40.1-6+deb13u1.
 
-Unlike the entry above, this one does not wait for Debian: the vulnerable \
-module is not in the image. CPAN/Meta/YAML.pm ships in `perl-modules-5.40` and \
-`libcpan-meta-yaml-perl` (Debian's file lists for trixie); `perl-base`, the only \
-Perl package here, has no CPAN module at all. Measured in \
-maksimtech/releaseradar:latest (sha256:b5fd9cb3c1ee, rebuilt from v2026.9 on \
-2026-12-11) on amd64 and arm64: `dpkg-query` finds neither package, and no \
-CPAN/Meta/YAML.pm exists anywhere in the file system. releaseradar runs no \
-Perl. Accepted on that ground: the code the CVE is about cannot run here. \
-Reviewed with the other base-image entries at the end of the year.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+`perl` open in trixie with no fix in any suite (Debian bug 1157032); \
+`libcpan-meta-yaml-perl` no-dsa, "Minor issue", fixed in sid and forky at 0.021-1 \
+(Debian bug 1157031). The vulnerable module is not in the image: CPAN/Meta/YAML.pm \
+ships in `perl-modules-5.40` and `libcpan-meta-yaml-perl`, neither is installed, \
+and no CPAN directory exists anywhere in the file system, on amd64 or arm64. \
+releaseradar runs no Perl. Accepted on that ground: the code the CVE is about \
+cannot run here.
 """
-review_by = "2026-12-31"
+review_by = "2027-06-30"
 
 [[exception]]
 id = "CVE-2026-151128"
@@ -221,21 +284,16 @@ why = """
 Module::Load before 0.40 builds a Perl statement from the names passed to \
 load_remote and autoload_remote and runs it with a string eval, so a chosen \
 name runs as code. Docker Scout reported it on 2026-12-17 (alert #95) \
-against the *source* package `perl` 5.40.1-6+deb13u1. Debian lists trixie as \
-vulnerable with no fix in any suite, forky and sid included (security tracker, \
-read on 2026-12-17; Debian bug 1157740).
+against the *source* package `perl` 5.40.1-6+deb13u1.
 
-The vulnerable module is not in the image. Module/Load.pm ships in \
-`perl-modules-5.40` (Debian's file list for trixie); `perl-base`, Essential \
-and the only Perl package here, does not carry it. Measured in \
-maksimtech/releaseradar:latest (sha256:90939edc5896, rebuilt from v2026.9 on 2026-12-17) on amd64 \
-and arm64: `dpkg-query` does not find `perl-modules-5.40`, and no \
-Module/Load.pm exists anywhere in the file system. releaseradar runs no Perl. \
-Accepted on that ground, not on waiting for Debian: the code the CVE is about \
-cannot run here. Reviewed with the other base-image entries at the end of the \
-year.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+open in trixie, no fix in any suite, forky and sid included (Debian bug 1157740). \
+The vulnerable module is not in the image: Module/Load.pm ships in \
+`perl-modules-5.40`, which is not installed, and no Module/Load.pm exists anywhere \
+in the file system, on amd64 or arm64. releaseradar runs no Perl. Accepted on that \
+ground: the code the CVE is about cannot run here.
 """
-review_by = "2026-12-31"
+review_by = "2027-06-30"
 
 [[exception]]
 id = "CVE-2026-151129"
@@ -245,17 +303,15 @@ why = """
 Module::Load from 0.22 before 0.40 turns a module name with repeated leading \
 separators into an absolute path and loads that file outside @INC (an \
 incomplete fix of CVE-2011-10043). Docker Scout reported it on 2026-12-17 \
-(alert #94) against the *source* package `perl` 5.40.1-6+deb13u1. \
-Debian lists trixie as vulnerable with no fix in any suite (security tracker, \
-read on 2026-12-17).
+(alert #94) against the *source* package `perl` 5.40.1-6+deb13u1.
 
-The same module as CVE-2026-151128 above, and the same ground: Module/Load.pm \
-ships in `perl-modules-5.40`, which is not installed in maksimtech/releaseradar:latest \
-(sha256:90939edc5896) on either architecture, and no Module/Load.pm exists in the file \
-system. releaseradar runs no Perl. Reviewed with the other base-image entries at the \
-end of the year.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+open in trixie, no fix in any suite (Debian bug 1157740). The same module as \
+CVE-2026-151128 above, and the same ground: Module/Load.pm ships in \
+`perl-modules-5.40`, which is not installed, and no Module/Load.pm exists in the \
+file system, on amd64 or arm64. releaseradar runs no Perl.
 """
-review_by = "2026-12-31"
+review_by = "2027-06-30"
 
 [[exception]]
 id = "CVE-2026-91094"
@@ -266,20 +322,19 @@ A directory traversal when unpacking a 3.0 (quilt) source package: a \
 packaging tarball with attacker-controlled symlinks in the quilt database \
 (.pc), together with patches that fail to apply, lets the backup-restore code \
 change or remove the files the symlinks point to. Trivy reported it on \
-2026-12-17 (alert #91) against the binary package `dpkg` 1.22.22. \
-Debian marks it no-dsa for trixie, "Minor issue" (security tracker, read on \
-2026-12-17): no trixie update is planned.
+2026-12-17 (alert #91) against the binary package `dpkg` 1.22.22.
 
-The code that unpacks source packages is not in the image. It is \
-`dpkg-source`, in `dpkg-dev`, with Dpkg/Source/Quilt.pm in `libdpkg-perl` \
-(Debian's file lists for trixie); the `dpkg` package here installs and removes \
-binary packages and never unpacks a source one. Measured in \
-maksimtech/releaseradar:latest (sha256:90939edc5896) on amd64 and arm64: neither `dpkg-dev` nor \
-`libdpkg-perl` is installed, and no dpkg-source or Dpkg/Source/Quilt.pm exists \
-in the file system. Accepted on that ground, not on waiting for Debian. \
-Reviewed with the other base-image entries at the end of the year.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 1.23.12, and marked \
+for the next trixie point update: the review date is for that, to delete the entry \
+once the image carries the fix. The code that unpacks source packages is not in \
+the image: it is `dpkg-source`, in `dpkg-dev`, with Dpkg/Source/Quilt.pm in \
+`libdpkg-perl`; neither package is installed, and no dpkg-source and no \
+Dpkg/Source directory exist in the file system, on amd64 or arm64. The `dpkg` here \
+installs and removes binary packages and never unpacks a source one. Accepted on \
+that ground.
 """
-review_by = "2026-12-31"
+review_by = "2027-02-28"
 
 [[exception]]
 id = "CVE-2026-119586"
@@ -289,148 +344,110 @@ why = """
 The SQLite command-line shell's .recover command copies dot-commands planted \
 in a crafted database's schema into its output verbatim, so piping that output \
 back into the shell runs them, `.shell` and `.system` included. Trivy reported \
-it on 2026-12-17 (alert #92) against `libsqlite3-0` 3.46.1-7+deb13u2. \
-Debian marks it no-dsa for trixie, "Minor issue" (security tracker, read on \
-2026-12-17): no trixie update is planned.
+it on 2026-12-17 (alert #92) against `libsqlite3-0` 3.46.1-7+deb13u2.
 
-The flaw is in the shell, not in the library. The shell is /usr/bin/sqlite3, \
-in the `sqlite3` package (Debian's file list for trixie); the image has only \
-`libsqlite3-0`, a dependency of util-linux (liblastlog2-2) and of Python's own \
-sqlite3 module. Measured in maksimtech/releaseradar:latest (sha256:90939edc5896) on amd64 and \
-arm64: `sqlite3` is not installed and no sqlite3 executable exists in the file \
-system. releaseradar does use the library, through Python's sqlite3 module \
-(releaseradar/db.py); that module runs SQL and has no dot-commands, so \
-`.recover` is not reachable through it. Accepted on that ground, not on \
-waiting for Debian. Reviewed with the \
-other base-image entries at the end of the year.
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid at 3.55.0-1 (Debian bug 1152878). \
+The flaw is in the shell, not in the library: the shell is /usr/bin/sqlite3, in \
+the `sqlite3` package, which is not installed, and no sqlite3 executable exists in \
+the file system, on amd64 or arm64. The image has only `libsqlite3-0`. \
+releaseradar does use the library, through Python's sqlite3 module \
+(releaseradar/db.py); that module runs SQL and has no dot-commands, so `.recover` \
+is not reachable through it. Accepted on that ground.
 """
-review_by = "2026-12-31"
+review_by = "2027-06-30"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# sqlite3: the library is installed and releaseradar uses it, so these rest on
+# what releaseradar does with it. Measured on 2026-12-23 in the image on amd64 and
+# arm64: three ELF files need or are libsqlite3.so.0 — liblastlog2, which only
+# lslogins uses, libsqlite3 itself, and Python's _sqlite3 module — and the process of `releaseradar mcp`, after a
+# `list_repos` call that opens the database, maps libsqlite3. Debian builds the
+# library with FTS5 and the Session Extension, so the vulnerable code is there.
+# The code that could reach it is not: nothing under releaseradar/ has FTS5, MATCH,
+# ATTACH or load_extension, neither in the image nor on main, and Python's sqlite3
+# module exposes no session API. No SQLite database file ships in the image.
+# ─────────────────────────────────────────────────────────────────────────────
 
 [[exception]]
 id = "CVE-2026-119373"
 source = "Trivy"
 where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
 why = """
-SQLite before 3.54.0: an FTS5 heap buffer overflow in fts5MergeRowidLists() (OSV, 2026-11-02). Debian fixed it in sid (3.54.1-1) and marked it no-dsa for \
-trixie, "Minor issue" (security tracker, 2026-11-09): no trixie update will come, \
-so the +deb13u2 in the image keeps it. \
-Docker Scout reports it too (below).
+SQLite before 3.54.0: an FTS5 heap buffer overflow in fts5MergeRowidLists() \
+(OSV, 2026-11-02).
 
-releaseradar does use SQLite: releaseradar/db.py keeps its data through Python's sqlite3 \
-module, in a database file it creates itself. What it does not use is where these \
-flaws are: its schema has no FTS5 table and it loads no extension, and Python's \
-sqlite3 module exposes no Session Extension (checked on 2026-11-02). Reaching FTS5 \
-would take a database file someone else wrote, opened in place of its own. Accepted on that ground, not on waiting for \
-Debian: the review date is when to look for a base image with a fixed sqlite3.
+releaseradar does use SQLite: releaseradar/db.py keeps its data through Python's \
+sqlite3 module, in a database file it creates itself. What it does not use is \
+where this flaw is: its schema has no FTS5 table, and it runs no MATCH query and \
+loads no extension. Reaching FTS5 would take a database file someone else wrote, \
+opened in place of its own.
+
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 3.54.1-1 (Debian bug \
+1152790). Present and not reached: the measurements are at the head of this block. \
+Docker Scout's copy of this entry was deleted that day: Scout closed its alert on \
+2026-11-09, and this entry is for the same package and version; if Scout reports \
+it again, the build fails.
 """
-review_by = "2026-12-31"
-
-# ─────────────────────────────────────────────────────────────────────────────
-# sqlite3 as Docker Scout reports it on main, from 2026-11-02: three of the
-# eleven issues the Debian package tracker lists as open in trixie and sid.
-# The maintainer decided on 2026-11-02 that the sqlite3 findings wait for
-# Debian, on every Radar (apkradar#55 first).
-# ─────────────────────────────────────────────────────────────────────────────
+review_by = "2027-03-31"
 
 [[exception]]
 id = "CVE-2026-119374"
 source = "Trivy"
 where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
 why = """
-SQLite before 3.54.0: an FTS5 heap buffer overflow in fts5DoSecureDelete() (OSV, 2026-11-02). Debian fixed it in sid (3.54.1-1) and marked it no-dsa for \
-trixie, "Minor issue" (security tracker, 2026-11-09): no trixie update will come, \
-so the +deb13u2 in the image keeps it. \
-Docker Scout reports it too (below).
+SQLite before 3.54.0: an FTS5 heap buffer overflow in fts5DoSecureDelete() \
+(OSV, 2026-11-02).
 
-releaseradar does use SQLite: releaseradar/db.py keeps its data through Python's sqlite3 \
-module, in a database file it creates itself. What it does not use is where these \
-flaws are: its schema has no FTS5 table and it loads no extension, and Python's \
-sqlite3 module exposes no Session Extension (checked on 2026-11-02). Reaching FTS5 \
-would take a database file someone else wrote, opened in place of its own. Accepted on that ground, not on waiting for \
-Debian: the review date is when to look for a base image with a fixed sqlite3.
+releaseradar does use SQLite: releaseradar/db.py keeps its data through Python's \
+sqlite3 module, in a database file it creates itself. What it does not use is \
+where this flaw is: its schema has no FTS5 table, and it runs no MATCH query and \
+loads no extension. Reaching FTS5 would take a database file someone else wrote, \
+opened in place of its own.
+
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 3.54.1-1 (Debian bug \
+1152790). Present and not reached: the measurements are at the head of this block. \
+Docker Scout's copy of this entry was deleted that day: Scout closed its alert on \
+2026-11-09, and this entry is for the same package and version; if Scout reports \
+it again, the build fails.
 """
-review_by = "2026-12-31"
+review_by = "2027-03-31"
 
 [[exception]]
 id = "CVE-2026-119379"
 source = "Trivy"
 where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
 why = """
-SQLite before 3.54.0: a heap buffer overflow in the Session Extension, sessionUpdateFind() (OSV, 2026-11-02). Debian fixed it in sid (3.54.1-1) and marked it no-dsa for \
-trixie, "Minor issue" (security tracker, 2026-11-09): no trixie update will come, \
-so the +deb13u2 in the image keeps it. \
-Docker Scout reports it too (below).
+SQLite before 3.54.0: a heap buffer overflow in the Session Extension, \
+sessionUpdateFind() (OSV, 2026-11-02).
 
-releaseradar does use SQLite: releaseradar/db.py keeps its data through Python's sqlite3 \
-module, in a database file it creates itself. What it does not use is where these \
-flaws are: its schema has no FTS5 table and it loads no extension, and Python's \
-sqlite3 module exposes no Session Extension (checked on 2026-11-02). Reaching FTS5 \
-would take a database file someone else wrote, opened in place of its own. Accepted on that ground, not on waiting for \
-Debian: the review date is when to look for a base image with a fixed sqlite3.
+releaseradar does use SQLite: releaseradar/db.py keeps its data through Python's \
+sqlite3 module, in a database file it creates itself. What it does not use is \
+where this flaw is: the Session Extension is a C interface, Python's sqlite3 \
+module exposes no session API, and releaseradar loads no extension.
+
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", fixed in sid and forky at 3.54.1-1 (Debian bug \
+1152790). Present and not reached: the measurements are at the head of this block. \
+Docker Scout's copy of this entry was deleted that day: Scout closed its alert on \
+2026-11-09, and this entry is for the same package and version; if Scout reports \
+it again, the build fails.
 """
-review_by = "2026-12-31"
-
-[[exception]]
-id = "CVE-2026-119373"
-source = "Docker Scout"
-where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
-why = """
-SQLite before 3.54.0: an FTS5 heap buffer overflow in fts5MergeRowidLists() (OSV, 2026-11-02). Debian fixed it in sid (3.54.1-1) and marked it no-dsa for \
-trixie, "Minor issue" (security tracker, 2026-11-09): no trixie update will come, \
-so the +deb13u2 in the image keeps it. \
-The flaw recorded above under Trivy, reported by the other scanner.
-
-releaseradar does use SQLite: releaseradar/db.py keeps its data through Python's sqlite3 \
-module, in a database file it creates itself. What it does not use is where these \
-flaws are: its schema has no FTS5 table and it loads no extension, and Python's \
-sqlite3 module exposes no Session Extension (checked on 2026-11-02). Reaching FTS5 \
-would take a database file someone else wrote, opened in place of its own. Accepted on that ground, not on waiting for \
-Debian: the review date is when to look for a base image with a fixed sqlite3.
-"""
-review_by = "2026-12-31"
-
-[[exception]]
-id = "CVE-2026-119374"
-source = "Docker Scout"
-where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
-why = """
-SQLite before 3.54.0: an FTS5 heap buffer overflow in fts5DoSecureDelete() (OSV, 2026-11-02). Debian fixed it in sid (3.54.1-1) and marked it no-dsa for \
-trixie, "Minor issue" (security tracker, 2026-11-09): no trixie update will come, \
-so the +deb13u2 in the image keeps it. \
-The flaw recorded above under Trivy, reported by the other scanner.
-
-releaseradar does use SQLite: releaseradar/db.py keeps its data through Python's sqlite3 \
-module, in a database file it creates itself. What it does not use is where these \
-flaws are: its schema has no FTS5 table and it loads no extension, and Python's \
-sqlite3 module exposes no Session Extension (checked on 2026-11-02). Reaching FTS5 \
-would take a database file someone else wrote, opened in place of its own. Accepted on that ground, not on waiting for \
-Debian: the review date is when to look for a base image with a fixed sqlite3.
-"""
-review_by = "2026-12-31"
-
-[[exception]]
-id = "CVE-2026-119379"
-source = "Docker Scout"
-where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
-why = """
-SQLite before 3.54.0: a heap buffer overflow in the Session Extension, sessionUpdateFind() (OSV, 2026-11-02). Debian fixed it in sid (3.54.1-1) and marked it no-dsa for \
-trixie, "Minor issue" (security tracker, 2026-11-09): no trixie update will come, \
-so the +deb13u2 in the image keeps it. \
-The flaw recorded above under Trivy, reported by the other scanner.
-
-releaseradar does use SQLite: releaseradar/db.py keeps its data through Python's sqlite3 \
-module, in a database file it creates itself. What it does not use is where these \
-flaws are: its schema has no FTS5 table and it loads no extension, and Python's \
-sqlite3 module exposes no Session Extension (checked on 2026-11-02). Reaching FTS5 \
-would take a database file someone else wrote, opened in place of its own. Accepted on that ground, not on waiting for \
-Debian: the review date is when to look for a base image with a fixed sqlite3.
-"""
-review_by = "2026-12-31"
+review_by = "2027-03-31"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# sqlite3, from 2026-12-19: two FTS5 overflows Debian has not fixed or triaged
-# anywhere. Unlike the entries above, the library is the vulnerable part and
-# it is installed: these rest on nothing in the image reaching FTS5.
+# Docker Scout's copies of the three entries above stood here from 2026-11-02
+# until 2026-12-23. Scout closed its alerts (#15, #16, #17) on 2026-11-09; the
+# Trivy entries cover the same package and version (sqlite3 3.46.1-7+deb13u2,
+# libsqlite3-0), and their alerts (#43, #68, #69) are open. An entry names its
+# scanner, so a new Scout report of any of the three is not excused by the Trivy
+# entry: it fails the build until someone reads it
+# (tests/test_security_exceptions.py).
+#
+# The two below, from 2026-12-19, are FTS5 overflows Debian has not fixed in any
+# suite. They rest on the same ground: nothing in the image reaches FTS5.
 # ─────────────────────────────────────────────────────────────────────────────
 
 [[exception]]
@@ -440,23 +457,20 @@ where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
 why = """
 SQLite through 3.55.0: an FTS5 heap buffer overflow in fts5ExprNearIsMatch(), \
 reached by a NEAR query on an FTS5 table built with pgsz=65536 by someone who can \
-run SQL (Trivy, 2026-12-19). Debian lists it as vulnerable in every suite, sid's \
-3.55.0-1 included, with no fix and no triage yet (security tracker and bug 1158108, \
-read on 2026-12-19).
+run SQL (Trivy, 2026-12-19).
 
-Measured in the `latest` image (v2026.9, sha256:90939edc5896) on amd64 and arm64, \
-three files load libsqlite3.so.0: liblastlog2, a login-records library (nothing logs \
-in to the container), libsqlite3 itself, and Python's _sqlite3 module, which \
-releaseradar uses in releaseradar/db.py. That use does not reach FTS5: releaseradar \
-opens only its own database (~/.releaseradar/state.db, or the path its operator sets \
-in RELEASERADAR_DB), creates it from a fixed schema of five plain tables and two \
-indexes, and runs only literal, parameterised statements. No FTS5 table, MATCH \
-query, extension or ATTACH anywhere in the source. Reaching the flaw would take \
-writing that database file, which is local access already. No database ships in the \
-image. Accepted on that ground: the vulnerable code is present and not reached. The \
-review date is when to look for a fixed sqlite3.
+releaseradar's use of SQLite does not reach FTS5: it opens only its own database \
+(~/.releaseradar/state.db, or the path its operator sets in RELEASERADAR_DB), \
+creates it from a fixed schema of five plain tables and two indexes, and runs \
+only literal, parameterised statements. Reaching the flaw would take writing that \
+database file, which is local access already.
+
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", no fix in any suite, sid's 3.55.0-1 included \
+(Debian bug 1158108). Present and not reached: the measurements are at the head of \
+the sqlite3 block.
 """
-review_by = "2026-12-31"
+review_by = "2027-03-31"
 
 [[exception]]
 id = "CVE-2026-154740"
@@ -465,20 +479,17 @@ where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
 why = """
 SQLite through 3.55.0: an FTS5 heap buffer overflow in fts5MergePrefixLists(), \
 reached by a prefix MATCH query on a crafted FTS5 index, from SQL the attacker runs \
-or a database file they supply (Trivy, 2026-12-19). Debian lists it as vulnerable in \
-every suite, sid's 3.55.0-1 included, with no fix and no triage yet (security \
-tracker and bug 1158108, read on 2026-12-19).
+or a database file they supply (Trivy, 2026-12-19).
 
-Measured in the `latest` image (v2026.9, sha256:90939edc5896) on amd64 and arm64, \
-three files load libsqlite3.so.0: liblastlog2, a login-records library (nothing logs \
-in to the container), libsqlite3 itself, and Python's _sqlite3 module, which \
-releaseradar uses in releaseradar/db.py. That use does not reach FTS5: releaseradar \
-opens only its own database (~/.releaseradar/state.db, or the path its operator sets \
-in RELEASERADAR_DB), creates it from a fixed schema of five plain tables and two \
-indexes, and runs only literal, parameterised statements. No FTS5 table, MATCH \
-query, extension or ATTACH anywhere in the source. Reaching the flaw would take \
-writing that database file, which is local access already. No database ships in the \
-image. Accepted on that ground: the vulnerable code is present and not reached. The \
-review date is when to look for a fixed sqlite3.
+releaseradar's use of SQLite does not reach FTS5: it opens only its own database \
+(~/.releaseradar/state.db, or the path its operator sets in RELEASERADAR_DB), \
+creates it from a fixed schema of five plain tables and two indexes, and runs \
+only literal, parameterised statements. Reaching the flaw would take writing that \
+database file, which is local access already.
+
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", no fix in any suite, sid's 3.55.0-1 included \
+(Debian bug 1158108). Present and not reached: the measurements are at the head of \
+the sqlite3 block.
 """
-review_by = "2026-12-31"
+review_by = "2027-03-31"
