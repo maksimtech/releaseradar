@@ -257,6 +257,45 @@ on that ground.
 review_by = "2027-06-30"
 
 [[exception]]
+id = "CVE-2026-146838"
+source = "Trivy"
+where = "glibc 2.41-12+deb13u6 (libc6, libc-bin), python slim-trixie base image"
+why = """
+glibc sets MB_CUR_MAX to 1 for the CP1255 character set, so wcrtomb() or \
+wcsrtombs() into a buffer sized with MB_CUR_MAX can overflow it. CP1255 is \
+used only by the yi_US locale; CP1258 has the same flaw and no locale uses it \
+(Debian's description). Trivy reported it on 2026-12-23 against libc6 (alert \
+#99) and libc-bin (alert #98), both 2.41-12+deb13u6; this one entry covers both.
+
+Reviewed on 2026-12-23, measured that day (see the head of this file). Debian: \
+no-dsa for trixie, "Minor issue", no point update marked; fixed in sid and forky at \
+2.43-10 (Debian bug 1157142).
+
+Present: libc6 is the C library of everything in the image. Not reached: the \
+flaw needs a CP1255 or CP1258 locale to be selected. Measured as `releaseradar`, \
+on amd64 and arm64:
+- `locale -a` lists only C, C.utf8 and POSIX, so no yi_US; their charmaps are \
+ANSI_X3.4-1968 and UTF-8, so no locale present uses CP1255 or CP1258. Neither \
+`locales` nor `locales-all` is installed, there is no locale-archive, \
+/usr/lib/locale holds only C.utf8, and there is no yi_US source or CP125x \
+charmap under /usr/share/i18n to build one from.
+- From Python, setlocale(LC_ALL, ...) with "yi_US", "yi_US.CP1255", \
+"yi_US.cp1255" and "yi_US.UTF-8" all fail ("unsupported locale setting").
+- The environment: LANG=C.UTF-8, no LC_* or LANGUAGE; setlocale(LC_ALL, "") \
+gives C.UTF-8, codeset UTF-8.
+- The code: no .py file under site-packages, releaseradar's included, calls \
+setlocale or names those charsets.
+- CPython itself calls setlocale(LC_CTYPE, "") at start-up and reads the \
+environment, so whoever starts the container chooses the locale. With \
+LC_ALL=yi_US and yi_US.CP1255 the locale is not found, because it is not \
+installed: LC_CTYPE stays C and CODESET ANSI_X3.4-1968. This holds as long as \
+nobody adds yi_US to the image.
+The iconv converters CP1255.so and CP1258.so are in gconv. The flaw as Debian \
+describes it is in the MB_CUR_MAX of a selected locale, not in iconv.
+"""
+review_by = "2027-03-31"
+
+[[exception]]
 id = "CVE-2026-148636"
 source = "Docker Scout"
 where = "perl-base 5.40.1-6+deb13u1, python slim-trixie base image"
