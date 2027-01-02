@@ -532,3 +532,43 @@ no-dsa for trixie, "Minor issue", no fix in any suite, sid's 3.55.0-1 included \
 the sqlite3 block.
 """
 review_by = "2027-03-31"
+
+[[exception]]
+id = "CVE-2026-159452"
+where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
+why = """
+SQLite before 3.55.0: an FTS5 heap buffer overflow in \
+fts5PoslistFilterCallback(), reached by a column-filtered MATCH query on a \
+malformed FTS5 index, in a database file the attacker supplies or through \
+SQL that writes the FTS5 shadow tables (CVE record of 2026-12-24).
+
+No `source`, on purpose. Trivy rated it high on 2026-12-31 (code-scanning \
+alert 100); Docker Scout reads the same package and may report it at any \
+scan. An entry tied to Trivy would leave Docker Scout's alert unexplained, \
+and the reason is the same whoever reports it.
+
+Debian, read on 2027-01-01: trixie is vulnerable, no-dsa, "Minor issue"; \
+fixed in forky and sid at 3.55.0-1. The function is in 3.46.1, and the \
+image's library runs a column-filtered MATCH query.
+
+Present, used, and not reached. releaseradar keeps its data in SQLite, so \
+the reason is what it asks of it. Measured on 2027-01-01 in the image built \
+that day from main (e571072), on amd64 and arm64, with no network and GitHub \
+answered by a stand-in that put SQL with ATTACH and MATCH in every title, \
+tag and body: 14 runs that cover the nine commands, the dashboard and the \
+seven MCP tools, recording every database opened and every statement given \
+to the library. One file was opened, ~/.releaseradar/state.db. None of the \
+41 distinct statements has FTS5, MATCH, ATTACH or a virtual table, no \
+extension was loaded, and the hostile text was stored as data. A \
+column-filtered MATCH, an ATTACH and a load_extension run on purpose, the \
+controls, were all seen.
+
+Who supplies the file: releaseradar creates it, and only the person who runs \
+it can name another, in RELEASERADAR_DB; no command option, MCP tool, page \
+or GitHub answer does. Whoever replaces that file does reach FTS5: with a \
+database whose `repos` is a view over an FTS5 table, `releaseradar list` ran \
+the view's MATCH. Replacing it takes writing in the user's own folder, or in \
+the container's volume, which is local access already. Do not point \
+RELEASERADAR_DB at a file somebody else wrote.
+"""
+review_by = "2027-03-31"

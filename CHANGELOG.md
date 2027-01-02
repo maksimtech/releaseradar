@@ -35,6 +35,8 @@ the year is the generation shared by the five Radar and the count is this one's 
 
 ### Security
 
+- **SQLite FTS5 CVE-2026-159452 is accepted: releaseradar asks SQLite for no FTS5.** Debian has no fix in
+  trixie. The entry names no scanner, so it covers both Docker Scout and Trivy. Review by 2027-03-31.
 - **glibc CVE-2026-146838 is accepted: no locale in the image uses CP1255 or CP1258.** Trivy reported
   it on 2026-12-23 against libc6 and libc-bin 2.41-12+deb13u6. The flaw needs one of those locales to
   be selected, and the image has only C, C.utf8 and POSIX. Debian has no fix in trixie. Review by
